@@ -1,0 +1,8 @@
+{
+  "name": "SonicDNA Architect",
+  "description": "Professional AI-powered music analyzer for producers and composers to extract musical metadata and generate production blueprints.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": []
+}
