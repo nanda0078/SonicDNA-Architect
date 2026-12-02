@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Upload, Music, Zap, Layers, ChevronRight, Binary, BarChart3, 
-  Settings, LogOut, Info, AlertTriangle, Loader2, Key, X, Check, FileAudio, Cpu 
+  Settings, LogOut, Info, AlertTriangle, Loader2, Key, X, Check, FileAudio, Cpu, RefreshCw, ShieldCheck 
 } from 'lucide-react';
 import { GlassPanel } from './components/ui/GlassPanel';
 import { Waveform } from './components/analyzer/Waveform';
@@ -13,6 +13,9 @@ import {
   setStoredApiKey,
   getStoredModel,
   setStoredModel,
+  fetchAvailableGeminiModels,
+  testGeminiApiKey,
+  GeminiModelInfo,
   DEFAULT_GEMINI_MODEL
 } from './services/geminiService';
 
@@ -28,11 +31,82 @@ export const App: React.FC = () => {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [modelInput, setModelInput] = useState(DEFAULT_GEMINI_MODEL);
   const [keySavedNotification, setKeySavedNotification] = useState(false);
+  const [availableModels, setAvailableModels] = useState<GeminiModelInfo[]>([]);
+  const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [modelFetchError, setModelFetchError] = useState('');
+  const [modelFetchInfo, setModelFetchInfo] = useState('');
+  const [isTestingKey, setIsTestingKey] = useState(false);
+  const [keyTestSuccess, setKeyTestSuccess] = useState('');
+  const [keyTestError, setKeyTestError] = useState('');
+
+  const handleTestApiKey = async () => {
+    setIsTestingKey(true);
+    setKeyTestSuccess('');
+    setKeyTestError('');
+    try {
+      const res = await testGeminiApiKey(apiKeyInput, modelInput);
+      if (res.fallbackUsed) {
+        setModelInput(res.model);
+        setKeyTestSuccess(
+          `API Key valid! ${res.primaryModel} sedang sibuk (503), otomatis dialihkan ke ${res.model} (${res.latencyMs} ms).`
+        );
+      } else {
+        setKeyTestSuccess(`API Key valid! Model ${res.model} aktif (${res.latencyMs} ms).`);
+      }
+    } catch (err: any) {
+      setKeyTestError(err?.message || 'Uji API Key gagal.');
+    } finally {
+      setIsTestingKey(false);
+    }
+  };
+
+  const loadModelsForKey = async (keyOverride?: string) => {
+    const keyToUse = (keyOverride ?? apiKeyInput).trim();
+    if (!keyToUse || keyToUse === 'PLACEHOLDER_API_KEY') {
+      setModelFetchError('Masukkan Gemini API Key terlebih dahulu.');
+      setModelFetchInfo('');
+      return;
+    }
+
+    setIsFetchingModels(true);
+    setModelFetchError('');
+    setModelFetchInfo('');
+    try {
+      const models = await fetchAvailableGeminiModels(keyToUse);
+      setAvailableModels(models);
+      setModelFetchInfo(`Terdeteksi ${models.length} model aktif untuk API Key ini.`);
+      if (!models.some((m) => m.id === modelInput)) {
+        const preferred =
+          models.find((m) => m.id === DEFAULT_GEMINI_MODEL) ||
+          models.find((m) => m.id.includes('flash')) ||
+          models[0];
+        if (preferred) {
+          setModelInput(preferred.id);
+        }
+      }
+    } catch (err: any) {
+      setModelFetchError(err?.message || 'Gagal membaca daftar model dari API Key.');
+    } finally {
+      setIsFetchingModels(false);
+    }
+  };
 
   useEffect(() => {
-    setApiKeyInput(getStoredApiKey());
+    const storedKey = getStoredApiKey();
+    setApiKeyInput(storedKey);
     setModelInput(getStoredModel());
   }, []);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed || trimmed === 'PLACEHOLDER_API_KEY' || trimmed.length < 30) return;
+
+    const timer = setTimeout(() => {
+      loadModelsForKey(trimmed);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [isSettingsOpen, apiKeyInput]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const uploadedFile = e.target.files?.[0];
@@ -385,28 +459,21 @@ export const App: React.FC = () => {
 
             <div className="space-y-4 mt-6">
               <div>
-                <label className="block text-xs font-mono text-slate-400 mb-2 uppercase tracking-wider flex items-center gap-1.5">
-                  <Cpu size={14} className="text-cyan-400" />
-                  <span>Gemini Model</span>
-                </label>
-                <select
-                  value={modelInput}
-                  onChange={(e) => setModelInput(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl bg-black/50 border border-white/10 text-white font-mono text-sm focus:outline-none focus:border-cyan-500 transition-colors"
-                >
-                  <option value="gemini-3.8-flash">gemini-3.8-flash (Recommended)</option>
-                  <option value="gemini-3.5-flash">gemini-3.5-flash</option>
-                  <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                  <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                  <option value="gemini-1.5-flash">gemini-1.5-flash</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-mono text-slate-400 mb-2 uppercase tracking-wider flex items-center gap-1.5">
-                  <Key size={14} className="text-cyan-400" />
-                  <span>Gemini API Key</span>
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-mono text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Key size={14} className="text-cyan-400" />
+                    <span>Gemini API Key</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => loadModelsForKey()}
+                    disabled={isFetchingModels}
+                    className="flex items-center gap-1 text-[11px] font-mono text-cyan-400 hover:text-cyan-300 disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw size={12} className={isFetchingModels ? 'animate-spin' : ''} />
+                    <span>{isFetchingModels ? 'Memeriksa...' : 'Deteksi Model'}</span>
+                  </button>
+                </div>
                 <input 
                   type="password" 
                   value={apiKeyInput}
@@ -416,9 +483,59 @@ export const App: React.FC = () => {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-mono text-slate-400 mb-2 uppercase tracking-wider flex items-center gap-1.5">
+                  <Cpu size={14} className="text-cyan-400" />
+                  <span>Gemini Model {availableModels.length > 0 ? `(${availableModels.length} Tersedia)` : ''}</span>
+                </label>
+                <select
+                  value={modelInput}
+                  onChange={(e) => setModelInput(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl bg-black/50 border border-white/10 text-white font-mono text-sm focus:outline-none focus:border-cyan-500 transition-colors"
+                >
+                  {availableModels.length > 0 ? (
+                    availableModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.id}{m.id === DEFAULT_GEMINI_MODEL ? ' (Recommended)' : ''}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="gemini-3.8-flash">gemini-3.8-flash (Recommended)</option>
+                      <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                      <option value="gemini-3.1-flash">gemini-3.1-flash</option>
+                      <option value="gemini-3.1-pro">gemini-3.1-pro</option>
+                      <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                      <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                      <option value="gemini-1.5-flash">gemini-1.5-flash</option>
+                    </>
+                  )}
+                </select>
+                {modelFetchInfo && (
+                  <p className="text-[11px] font-mono text-emerald-400 mt-1.5">{modelFetchInfo}</p>
+                )}
+                {modelFetchError && (
+                  <p className="text-[11px] font-mono text-rose-400 mt-1.5">{modelFetchError}</p>
+                )}
+              </div>
+
               <p className="text-xs text-slate-500 leading-relaxed">
                 Your key and model choice are stored locally in your browser session.
               </p>
+
+              {keyTestSuccess && (
+                <div className="flex items-start space-x-2 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 p-2.5 rounded-lg font-mono">
+                  <ShieldCheck size={16} className="shrink-0 mt-0.5" />
+                  <span>{keyTestSuccess}</span>
+                </div>
+              )}
+
+              {keyTestError && (
+                <div className="flex items-start space-x-2 text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 p-2.5 rounded-lg font-mono break-words">
+                  <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                  <span>{keyTestError}</span>
+                </div>
+              )}
 
               {keySavedNotification && (
                 <div className="flex items-center space-x-2 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 p-2.5 rounded-lg">
@@ -427,19 +544,35 @@ export const App: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex items-center justify-end space-x-3 pt-2">
+              <div className="flex items-center justify-between gap-2 pt-2">
                 <button
-                  onClick={() => setIsSettingsOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition-colors"
+                  type="button"
+                  onClick={handleTestApiKey}
+                  disabled={isTestingKey}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-white/5 hover:bg-white/10 text-cyan-400 border border-cyan-500/30 disabled:opacity-50 transition-all"
                 >
-                  Cancel
+                  {isTestingKey ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <ShieldCheck size={14} />
+                  )}
+                  <span>{isTestingKey ? 'Menguji...' : 'Uji API Key'}</span>
                 </button>
-                <button
-                  onClick={saveSettings}
-                  className="px-6 py-2 rounded-lg text-xs font-bold bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/20 hover:scale-105 transition-all"
-                >
-                  Save Configuration
-                </button>
+
+                <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => setIsSettingsOpen(false)}
+                    className="px-4 py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={saveSettings}
+                    className="px-5 py-2 rounded-lg text-xs font-bold bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/20 hover:scale-105 transition-all"
+                  >
+                    Save Configuration
+                  </button>
+                </div>
               </div>
             </div>
           </div>
